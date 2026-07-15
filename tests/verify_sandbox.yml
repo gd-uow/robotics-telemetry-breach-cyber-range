@@ -1,9 +1,8 @@
 ---
-# Sandbox state validation (see CLAUDE.md's Required local test cycle).
-#
-# Confirms the *content* of the sandbox matches what the game design
-# expects: the CGI simulation is deployed and executable, the researcher
-# account and archive exist, and nothing unexpected has been left behind.
+# Sandbox state validation (see CLAUDE.md's Required local test cycle,
+# step 4). Confirms users, services, files, permissions, and CGI paths
+# match what the game design expects — package *presence* is checked
+# separately by tests/verify_packages.yml.
 # Run via: make verify-sandbox (part of make test-local).
 
 - name: Verify sandbox state matches the game design
@@ -13,38 +12,93 @@
   vars:
     researcher_user: "{{ researcher_user | default('researcher') }}"
   tasks:
-    - name: Stat telemetry.cgi
-      ansible.builtin.stat:
-        path: /usr/lib/cgi-bin/telemetry.cgi
-      register: cgi_stat
+    # --- Services ---------------------------------------------------
+    - name: Gather service facts
+      ansible.builtin.service_facts:
 
-    - name: Assert telemetry.cgi is deployed and executable
+    # service_facts registers units as "apache2.service"/"ssh.service" on
+    # a real systemd target, but as plain "apache2"/"ssh" (source: sysv)
+    # inside the systemd-less local test container
+    # (local-test/Dockerfile.server). Match on both so this check works
+    # in both environments.
+    - name: Assert Apache2 service is running
       ansible.builtin.assert:
-        that:
-          - cgi_stat.stat.exists
-          - cgi_stat.stat.executable
-        fail_msg: "telemetry.cgi is missing or not executable at /usr/lib/cgi-bin/telemetry.cgi"
-        success_msg: "telemetry.cgi is deployed and executable"
+        that: >-
+          ansible_facts.services.values()
+          | selectattr('name', 'in', ['apache2', 'apache2.service'])
+          | map(attribute='state')
+          | list == ['running']
+        fail_msg: "apache2 service is not running"
+        success_msg: "apache2 service is running"
 
+    - name: Assert SSH service is running
+      ansible.builtin.assert:
+        that: >-
+          ansible_facts.services.values()
+          | selectattr('name', 'in', ['ssh', 'ssh.service'])
+          | map(attribute='state')
+          | list == ['running']
+        fail_msg: "ssh service is not running"
+        success_msg: "ssh service is running"
+
+    # --- Users --------------------------------------------------------
     - name: Check that the researcher user exists
       ansible.builtin.command: "id {{ researcher_user }}"
       register: researcher_id
       changed_when: false
       failed_when: researcher_id.rc != 0
 
+    - name: Stat the researcher's home directory
+      ansible.builtin.stat:
+        path: "/home/{{ researcher_user }}"
+      register: home_stat
+
+    - name: Assert the researcher's home directory exists and is owned correctly
+      ansible.builtin.assert:
+        that:
+          - home_stat.stat.exists
+          - home_stat.stat.isdir
+          - home_stat.stat.pw_name == researcher_user
+        fail_msg: "/home/{{ researcher_user }} missing or not owned by {{ researcher_user }}"
+        success_msg: "researcher home directory exists and is correctly owned"
+
+    # --- CGI path -------------------------------------------------------
+    - name: Stat telemetry.cgi
+      ansible.builtin.stat:
+        path: /usr/lib/cgi-bin/telemetry.cgi
+      register: cgi_stat
+
+    - name: Assert telemetry.cgi is deployed at the expected CGI path
+      ansible.builtin.assert:
+        that:
+          - cgi_stat.stat.exists
+        fail_msg: "telemetry.cgi is missing at /usr/lib/cgi-bin/telemetry.cgi"
+        success_msg: "telemetry.cgi is deployed at the expected CGI path"
+
+    # --- Permissions ----------------------------------------------------
+    - name: Assert telemetry.cgi is executable with the expected mode
+      ansible.builtin.assert:
+        that:
+          - cgi_stat.stat.executable
+          - cgi_stat.stat.mode == '0755'
+        fail_msg: "telemetry.cgi is not executable or has unexpected mode {{ cgi_stat.stat.mode }} (expected 0755)"
+        success_msg: "telemetry.cgi is executable with mode 0755"
+
     - name: Stat the research archive
       ansible.builtin.stat:
         path: "/home/{{ researcher_user }}/research-archive.zip"
       register: archive_stat
 
-    - name: Assert the research archive is present and owned by researcher
+    - name: Assert the research archive is present, owned by researcher, with the expected mode
       ansible.builtin.assert:
         that:
           - archive_stat.stat.exists
           - archive_stat.stat.pw_name == researcher_user
-        fail_msg: "research-archive.zip missing from, or not owned by, {{ researcher_user }}'s home directory"
-        success_msg: "research-archive.zip is present and correctly owned"
+          - archive_stat.stat.mode == '0640'
+        fail_msg: "research-archive.zip missing, not owned by {{ researcher_user }}, or has unexpected mode (expected 0640)"
+        success_msg: "research-archive.zip is present, correctly owned, with mode 0640"
 
+    # --- Files (web root) -------------------------------------------------
     - name: Stat the web root landing page
       ansible.builtin.stat:
         path: /var/www/html/index.html

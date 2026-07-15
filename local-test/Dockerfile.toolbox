@@ -1,0 +1,27 @@
+# local-test/Dockerfile.toolbox
+#
+# Disposable "attacker toolbox" used ONLY by `make exploit-test` to run
+# tests/exploit_shellshock_chain.sh without requiring nmap/sshpass/etc. to
+# be installed on the host machine (see docs/local-testing.md). It plays
+# the same role as the game's `attacker` host (pre-built Kali image, see
+# topology.yml) but stays minimal and Ubuntu-based to build quickly and
+# reuse the same base as local-test/Dockerfile.server.
+#
+# Not part of the sandbox definition — never uploaded to the Cyber Range
+# platform.
+
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        nmap \
+        curl \
+        openssh-client \
+        sshpass \
+        unzip \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /work

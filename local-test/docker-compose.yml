@@ -7,6 +7,11 @@
 #
 # Host ports are deliberately non-default (2223 / 8090) to avoid clashing
 # with anything else already running on the developer machine.
+#
+# The "toolbox" service is not started by `make up` — it is only ever
+# invoked on demand via `docker compose run` (see `make exploit-test`) to
+# run tests/exploit_shellshock_chain.sh against "server" over the shared
+# network, without requiring nmap/sshpass/etc. on the host machine.
 
 services:
   server:
@@ -21,6 +26,18 @@ services:
     networks:
       - rtb-local-net
 
+  toolbox:
+    build:
+      context: ..
+      dockerfile: local-test/Dockerfile.toolbox
+    volumes:
+      - ..:/work
+    networks:
+      - rtb-local-net
+    depends_on:
+      - server
+
 networks:
   rtb-local-net:
+    name: rtb-local-net
     driver: bridge

@@ -1,27 +1,52 @@
 SHELL := /bin/bash
 
-COMPOSE   := docker compose -f local-test/docker-compose.yml
-INVENTORY := provisioning/inventory.local.ini
-VARS      := provisioning/vars.local.yml
-SSH_PORT  := 2223
+COMPOSE      := docker compose -f local-test/docker-compose.yml
+INVENTORY    := provisioning/inventory.local.ini
+VARS         := provisioning/vars.local.yml
+SSH_PORT     := 2223
+EVIDENCE_DIR := local-test/evidence
+EVIDENCE_LOG := $(EVIDENCE_DIR)/test-local.log
+EVIDENCE_MD  := docs/test-evidence.md
 
-.PHONY: test-local syntax-check up wait-for-ssh apply verify-packages verify-sandbox exploit-verify down clean
+.PHONY: up down syntax apply-local verify-packages verify-sandbox exploit-test test-local evidence wait-for-ssh clean
 
-## Full required local test cycle (CLAUDE.md): syntax check, local apply,
-## package validation, sandbox state validation, exploit-path verification.
-test-local: syntax-check up wait-for-ssh apply verify-packages verify-sandbox exploit-verify
-	@echo ""
-	@echo "make test-local: all steps passed."
+## Required local test cycle (CLAUDE.md):
+##   1. build a local container target             -> up
+##   2. apply provisioning/playbook.yml to it       -> apply-local
+##   3. validate required packages                  -> verify-packages
+##   4. validate users/services/files/perms/CGI     -> verify-sandbox
+##   5. run the exploit-path test                    -> exploit-test
+##   6. save evidence output                         -> evidence
+## `make test-local` runs syntax + all of the above in order, capturing
+## combined output to $(EVIDENCE_LOG) and rendering $(EVIDENCE_MD),
+## regardless of whether an earlier step failed.
+test-local:
+	@mkdir -p $(EVIDENCE_DIR)
+	@bash -c ' \
+		set -o pipefail; \
+		{ \
+			echo "=== test-local run: $$(date -u +%Y-%m-%dT%H:%M:%SZ) ==="; \
+			$(MAKE) --no-print-directory syntax && \
+			$(MAKE) --no-print-directory up && \
+			$(MAKE) --no-print-directory wait-for-ssh && \
+			$(MAKE) --no-print-directory apply-local && \
+			$(MAKE) --no-print-directory verify-packages && \
+			$(MAKE) --no-print-directory verify-sandbox && \
+			$(MAKE) --no-print-directory exploit-test; \
+		} 2>&1 | tee $(EVIDENCE_LOG); \
+		status=$${PIPESTATUS[0]}; \
+		echo "=== exit status: $$status ===" | tee -a $(EVIDENCE_LOG); \
+		$(MAKE) --no-print-directory evidence; \
+		exit $$status \
+	'
 
-## Ansible syntax check.
-syntax-check:
-	@echo "== Ansible syntax check =="
-	ansible-playbook provisioning/playbook.yml -i $(INVENTORY) --syntax-check
-
-## Start the local container standing in for the "server" host.
+## 1. Build a local container target (the "server" host stand-in).
+## Scoped to "server" only — "toolbox" is a one-off runner (see
+## exploit-test below), not a long-running service, and would otherwise
+## start and immediately exit every time `up` runs.
 up:
 	@echo "== Building and starting local test container(s) =="
-	$(COMPOSE) up -d --build
+	$(COMPOSE) up -d --build server
 
 ## Wait for the local container's SSH to come up before provisioning it.
 wait-for-ssh:
@@ -32,26 +57,49 @@ wait-for-ssh:
 	done; \
 	echo "Timed out waiting for SSH on localhost:$(SSH_PORT)"; exit 1
 
-## Ansible local apply: run the real provisioning playbook against the container.
-apply:
+## Ansible syntax check.
+syntax:
+	@echo "== Ansible syntax check =="
+	ansible-playbook provisioning/playbook.yml -i $(INVENTORY) --syntax-check
+
+## 2. Apply provisioning/playbook.yml to the local container.
+apply-local: wait-for-ssh
 	@echo "== Ansible local apply =="
 	ansible-playbook provisioning/playbook.yml -i $(INVENTORY) -e @$(VARS)
 
-## Package validation: packages/services expected by the playbook exist and run.
+## 3. Validate required packages are installed.
 verify-packages:
 	@echo "== Package validation =="
 	ansible-playbook tests/verify_packages.yml -i $(INVENTORY) -e @$(VARS)
 
-## Sandbox state validation: planted content, users, and files match the design.
+## 4. Validate users, services, files, permissions, and CGI paths.
 verify-sandbox:
 	@echo "== Sandbox state validation =="
 	ansible-playbook tests/verify_sandbox.yml -i $(INVENTORY) -e @$(VARS)
 
-## Exploit-path verification: walk the full learner chain end-to-end and
-## confirm the Shellshock-style behaviour is a controlled simulation.
-exploit-verify:
+## 5. Run the exploit-path test end-to-end, including controlled-behaviour
+## checks. Runs inside the disposable "toolbox" container (built on
+## demand) so the host machine never needs nmap/sshpass/etc. installed.
+exploit-test:
 	@echo "== Exploit-path verification =="
-	bash tests/exploit_shellshock_chain.sh
+	$(COMPOSE) run --rm toolbox bash tests/exploit_shellshock_chain.sh
+
+## 6. Save evidence output: render the last captured test-local log into
+## docs/test-evidence.md. Safe to run standalone after any make test-local.
+evidence:
+	@mkdir -p $(EVIDENCE_DIR)
+	@{ \
+		echo "# Test Evidence — The Robotics Telemetry Breach"; \
+		echo; \
+		echo "Auto-generated by \`make evidence\` from the most recent \`make test-local\` run."; \
+		echo "Regenerate by running \`make test-local\` (or \`make evidence\` to re-render the last captured log)."; \
+		echo "See docs/sandbox-design.md for narrative design notes and known local-testing adaptations."; \
+		echo; \
+		echo '```'; \
+		cat $(EVIDENCE_LOG) 2>/dev/null || echo "(no test-local run recorded yet — run 'make test-local' first)"; \
+		echo '```'; \
+	} > $(EVIDENCE_MD)
+	@echo "Evidence written to $(EVIDENCE_MD)"
 
 ## Tear down the local test container(s).
 down:

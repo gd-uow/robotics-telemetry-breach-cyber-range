@@ -92,7 +92,9 @@ robotics-telemetry-breach/
 │       └── server/                # web server, CGI simulation, researcher user, archive
 ├── local-test/
 │   ├── Dockerfile.server
-│   └── docker-compose.yml
+│   ├── Dockerfile.toolbox        # disposable attacker-equivalent test runner
+│   ├── docker-compose.yml
+│   └── evidence/                 # generated, gitignored — raw make test-local logs
 ├── tests/
 │   ├── verify_packages.yml
 │   ├── verify_sandbox.yml

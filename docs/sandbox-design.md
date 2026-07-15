@@ -121,10 +121,24 @@ else:
 
 `local-test/Dockerfile.server` runs a plain Ubuntu 22.04 container with no `systemd`/D-Bus. Ansible's `ansible.builtin.service` module defaults to auto-detecting and preferring `systemd`, which fails inside such containers ("Failed to connect to bus"). Every `service:` task and handler in `provisioning/roles/server/` therefore sets `use: service` to force the sysvinit/`service` command backend, which works identically inside the container and on a real Ubuntu cloud VM (both ship `/etc/init.d/apache2` and `/etc/init.d/ssh`). This is a container-testing accommodation, not a divergence in behavior from the real sandbox target.
 
+For the same reason, `tests/verify_packages.yml` / `tests/verify_sandbox.yml` match service names against both the systemd form (`apache2.service`, `ssh.service` — what a real target reports) and the sysvinit form (`apache2`, `ssh` — what `service_facts` reports inside the container).
+
+`tests/exploit_shellshock_chain.sh` runs `nmap -sT` (TCP connect scan) rather than relying on nmap's default scan type. Some restricted/nested container environments block the raw sockets a default SYN scan needs and silently misreport open ports as `filtered`; `-sT` needs no special privileges and is also more approachable for a beginner-friendly game (a learner never needs `sudo nmap`).
+
+### Known fixes from the first end-to-end local test run
+
+Recorded here so this knowledge survives even though `docs/test-evidence.md` itself is regenerated (overwritten) by `make evidence` on every run:
+
+1. **Missing `unzip` on the server.** `provisioning/roles/hosts/tasks/main.yml` originally installed `curl`/`net-tools` but not `unzip`, so the researcher account had no way to extract `research-archive.zip`. Fixed by adding `unzip` to the common package list (matching `reference/junior-hacker`'s own common role, which installs `unzip` for the same reason).
+2. **Non-idempotent researcher password hash.** `password_hash('sha512')` generates a new random salt on every run, so re-applying the playbook always reported the user task as `changed`. Fixed with a fixed, non-secret salt: `password_hash('sha512', 'rtblocalsalt')`.
+3. **`service_facts` key naming differs between systemd and sysvinit** — see above.
+4. **Default `nmap` scan misreported open ports as `filtered`** inside a nested/restricted container environment — see above (`-sT`).
+5. **Host machines cannot be assumed to have `nmap`/`sshpass`/`unzip` installed** (this repo's own dev/CI sandbox has neither, and no root access to install them). Fixed by moving `tests/exploit_shellshock_chain.sh` off the host entirely: `make exploit-test` now runs it inside a disposable `toolbox` container (`local-test/Dockerfile.toolbox`, an "attacker-equivalent" image with those tools baked in) on the same Docker network as `server`, via `docker compose run --rm toolbox ...`. The script itself takes `TARGET_HOST`/`HTTP_PORT`/`SSH_PORT` env vars (defaulting to the toolbox's view: `rtb-server:80`/`rtb-server:22`) so it can still be run directly from a host that does have those tools installed, against the published ports (`TARGET_HOST=127.0.0.1 HTTP_PORT=8090 SSH_PORT=2223 bash tests/exploit_shellshock_chain.sh`).
+
 ---
 
 ## 6. What is NOT part of the sandbox definition
 
-- `local-test/` and `tests/` — local validation tooling only; never uploaded to the Cyber Range platform.
+- `local-test/` (including `Dockerfile.toolbox`, the disposable attacker-equivalent test runner) and `tests/` — local validation tooling only; never uploaded to the Cyber Range platform.
 - `provisioning/vars.local.yml` and `provisioning/inventory.local.ini` — local-test-only variable/inventory pins. In a real deployment, the platform generates its own inventory and (for now) the role defaults in `provisioning/roles/server/vars/main.yml` supply the same placeholder values — there is no `variables.yml`/APG wiring yet (`variant_sandboxes: false` in `training.json`).
 - Any Cyber Range API integration — none exists in this repository, and nothing here deploys automatically, per `CLAUDE.md`.
