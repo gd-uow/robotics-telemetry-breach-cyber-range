@@ -1,0 +1,26 @@
+# local-test/docker-compose.yml
+#
+# Brings up a local stand-in for the "server" host so
+# provisioning/playbook.yml and tests/ can run against it without any
+# Cyber Range platform, OpenStack, or public IP involved (see
+# docs/local-testing.md and CLAUDE.md's safety rules).
+#
+# Host ports are deliberately non-default (2223 / 8090) to avoid clashing
+# with anything else already running on the developer machine.
+
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: local-test/Dockerfile.server
+    container_name: rtb-local-server
+    hostname: rtb-server
+    ports:
+      - "8090:80"
+      - "2223:22"
+    networks:
+      - rtb-local-net
+
+networks:
+  rtb-local-net:
+    driver: bridge

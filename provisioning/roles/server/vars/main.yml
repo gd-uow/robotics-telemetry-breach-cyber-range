@@ -1,0 +1,12 @@
+---
+# Defaults for the server role. Overridable via -e (see
+# provisioning/vars.local.yml for the local-test pins, and
+# docs/game-design.md §8 for the full placeholder-answer table).
+
+researcher_user: researcher
+researcher_password: "Telemetry#2014"
+cgi_trigger_marker: "SHELLSHOCK-SIM-OK"
+final_flag: "RTB{shellshock_sim_2014_recovered}"
+
+cgi_bin_dir: /usr/lib/cgi-bin
+telemetry_cgi_path: "{{ cgi_bin_dir }}/telemetry.cgi"

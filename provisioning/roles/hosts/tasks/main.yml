@@ -1,0 +1,12 @@
+---
+# Baseline configuration shared by every host in the sandbox.
+# Mirrors reference/junior-hacker/provisioning/roles/hosts/tasks/main.yml.
+
+- name: Install common utilities
+  ansible.builtin.apt:
+    name:
+      - curl
+      - net-tools
+      - unzip
+    state: present
+    update_cache: true

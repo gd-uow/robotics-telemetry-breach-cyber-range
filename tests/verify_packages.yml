@@ -1,0 +1,60 @@
+---
+# Package validation (see CLAUDE.md's Required local test cycle).
+#
+# Confirms the packages and services provisioning/playbook.yml is
+# supposed to install/start are actually present and running on the
+# "server" host. Run via: make verify-packages (part of make test-local).
+
+- name: Verify expected packages and services on the server host
+  hosts: server
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Gather installed package facts
+      ansible.builtin.package_facts:
+        manager: apt
+
+    - name: Assert Apache2 is installed
+      ansible.builtin.assert:
+        that: "'apache2' in ansible_facts.packages"
+        fail_msg: "apache2 is not installed on the server host"
+        success_msg: "apache2 is installed"
+
+    - name: Assert OpenSSH server is installed
+      ansible.builtin.assert:
+        that: "'openssh-server' in ansible_facts.packages"
+        fail_msg: "openssh-server is not installed on the server host"
+        success_msg: "openssh-server is installed"
+
+    - name: Assert Python 3 is installed
+      ansible.builtin.assert:
+        that: "'python3' in ansible_facts.packages"
+        fail_msg: "python3 is not installed on the server host"
+        success_msg: "python3 is installed"
+
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    # service_facts registers units as "apache2.service"/"ssh.service" on a
+    # real systemd target, but as plain "apache2"/"ssh" (source: sysv) inside
+    # the systemd-less local test container (local-test/Dockerfile.server).
+    # Match on both so this check works in both environments.
+    - name: Assert Apache2 service is running
+      ansible.builtin.assert:
+        that: >-
+          ansible_facts.services.values()
+          | selectattr('name', 'in', ['apache2', 'apache2.service'])
+          | map(attribute='state')
+          | list == ['running']
+        fail_msg: "apache2 service is not running"
+        success_msg: "apache2 service is running"
+
+    - name: Assert SSH service is running
+      ansible.builtin.assert:
+        that: >-
+          ansible_facts.services.values()
+          | selectattr('name', 'in', ['ssh', 'ssh.service'])
+          | map(attribute='state')
+          | list == ['running']
+        fail_msg: "ssh service is not running"
+        success_msg: "ssh service is running"

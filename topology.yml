@@ -1,0 +1,52 @@
+name: robotics-telemetry-breach
+
+hosts:
+  - name: attacker
+    base_box:
+      image: kypo-kali-v2
+      mgmt_user: kali
+    flavor: c2.r4gb.d25gb.swap
+    volumes:
+      - size: 25
+    hidden: false
+
+  - name: server
+    base_box:
+      image: ubuntu-noble-x86_64
+      mgmt_user: ubuntu
+    flavor: c1.r2gb.d15gb.swap
+    volumes:
+      - size: 15
+    hidden: true
+
+routers:
+  - name: router
+    base_box:
+      image: debian-12-x86_64
+      mgmt_user: debian
+    flavor: c1.r2gb.d10gb
+
+wan:
+  name: wan
+  cidr: 100.100.100.0/24
+
+networks:
+  - name: main-network
+    cidr: 192.168.42.0/24
+    accessible_by_user: true
+
+net_mappings:
+  - host: attacker
+    network: main-network
+    ip: 192.168.42.10
+
+  - host: server
+    network: main-network
+    ip: 192.168.42.20
+
+router_mappings:
+  - router: router
+    network: main-network
+    ip: 192.168.42.1
+
+groups: []

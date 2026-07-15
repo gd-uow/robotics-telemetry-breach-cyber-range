@@ -1,0 +1,16 @@
+---
+# `use: service` forces the sysvinit backend instead of Ansible's default
+# systemd auto-detection, which does not work inside plain containers
+# (no systemd/D-Bus running) such as local-test/Dockerfile.server.
+
+- name: Restart apache2
+  ansible.builtin.service:
+    name: apache2
+    state: restarted
+    use: service
+
+- name: Restart sshd
+  ansible.builtin.service:
+    name: ssh
+    state: restarted
+    use: service

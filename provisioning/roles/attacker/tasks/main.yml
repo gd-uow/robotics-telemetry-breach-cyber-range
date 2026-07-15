@@ -1,0 +1,15 @@
+---
+# The attacker host uses a pre-built Kali-based image (see topology.yml)
+# that already ships with everything this game needs: nmap, curl, ssh,
+# and unzip. This role only adds a convenience hostname alias for the
+# target server, matching the pattern used in reference/junior-hacker.
+#
+# Not exercised by local container testing (local-test/ only stands up
+# the "server" host) — it only runs in a full sandbox deployment where
+# an "attacker" host is present in the inventory.
+
+- name: Add server alias to /etc/hosts
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    line: "{{ item.value }} {{ item.key }}"
+  loop: "{{ aliases | dict2items }}"

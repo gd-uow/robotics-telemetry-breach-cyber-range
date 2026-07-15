@@ -1,0 +1,11 @@
+---
+# Ansible Galaxy dependencies for The Robotics Telemetry Breach.
+#
+# This game is intentionally self-contained (per CLAUDE.md) and does not
+# depend on any external Galaxy roles or collections. This file is kept
+# empty, matching the standard sandbox-provisioning layout documented in
+# docs/skills-reference/sandbox-provisioning.md, so a dependency can be
+# added here later without changing the directory structure.
+
+roles: []
+collections: []

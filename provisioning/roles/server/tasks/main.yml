@@ -1,0 +1,91 @@
+---
+# Server role — the telemetry backup server.
+#
+# Installs a web server with a controlled Shellshock-style (CVE-2014-6271)
+# CGI simulation, creates the researcher account whose credentials are
+# leaked through that simulation, and plants the final research archive.
+# See docs/game-design.md and docs/sandbox-design.md for the full design.
+
+- name: Install Apache2 web server
+  ansible.builtin.apt:
+    name: apache2
+    state: present
+    update_cache: true
+
+- name: Install Python 3 (used to run telemetry.cgi)
+  ansible.builtin.apt:
+    name: python3
+    state: present
+
+- name: Install OpenSSH server
+  ansible.builtin.apt:
+    name: openssh-server
+    state: present
+
+- name: Enable Apache CGI module
+  ansible.builtin.command: a2enmod cgi
+  args:
+    creates: /etc/apache2/mods-enabled/cgi.load
+  notify: Restart apache2
+
+- name: Enable Apache cgi-bin configuration
+  ansible.builtin.command: a2enconf serve-cgi-bin
+  args:
+    creates: /etc/apache2/conf-enabled/serve-cgi-bin.conf
+  notify: Restart apache2
+
+- name: Deploy the web root landing page
+  ansible.builtin.copy:
+    src: index.html
+    dest: /var/www/html/index.html
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Deploy the telemetry.cgi diagnostics simulation
+  ansible.builtin.template:
+    src: telemetry.cgi.j2
+    dest: "{{ telemetry_cgi_path }}"
+    owner: root
+    group: root
+    mode: '0755'
+  notify: Restart apache2
+
+- name: Ensure Apache is enabled and running
+  ansible.builtin.service:
+    name: apache2
+    state: started
+    enabled: true
+    use: service
+
+- name: Create the researcher user account
+  ansible.builtin.user:
+    name: "{{ researcher_user }}"
+    # A fixed salt keeps this task idempotent across re-runs (password_hash
+    # would otherwise generate a new random salt, and therefore a "changed"
+    # result, every single time).
+    password: "{{ researcher_password | password_hash('sha512', 'rtblocalsalt') }}"
+    shell: /bin/bash
+    create_home: true
+
+- name: Deploy the research archive to the researcher's home directory
+  ansible.builtin.copy:
+    src: research-archive.zip
+    dest: "/home/{{ researcher_user }}/research-archive.zip"
+    owner: "{{ researcher_user }}"
+    group: "{{ researcher_user }}"
+    mode: '0640'
+
+- name: Ensure SSH password authentication is enabled
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PasswordAuthentication'
+    line: 'PasswordAuthentication yes'
+  notify: Restart sshd
+
+- name: Ensure SSH is enabled and running
+  ansible.builtin.service:
+    name: ssh
+    state: started
+    enabled: true
+    use: service

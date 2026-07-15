@@ -1,0 +1,18 @@
+---
+# Local-test-only variable pins for The Robotics Telemetry Breach.
+#
+# These pin the exact placeholder values documented in
+# docs/game-design.md so that provisioning, tests/verify_sandbox.yml and
+# tests/exploit_shellshock_chain.sh all agree on the same expected state.
+#
+# In a real Cyber Range deployment these values are simply the role
+# defaults (see provisioning/roles/server/vars/main.yml) — there is no
+# integration with the Cyber Range API here, and no APG/variables.yml is
+# used yet for this MVP (variant_sandboxes: false in training.json). A
+# future iteration could promote final_flag / researcher_password to a
+# platform variables.yml (APG) file — see docs/skills-reference/training-apg.md.
+
+researcher_user: researcher
+researcher_password: "Telemetry#2014"
+cgi_trigger_marker: "SHELLSHOCK-SIM-OK"
+final_flag: "RTB{shellshock_sim_2014_recovered}"

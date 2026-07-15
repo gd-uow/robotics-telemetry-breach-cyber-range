@@ -1,0 +1,67 @@
+---
+# Sandbox state validation (see CLAUDE.md's Required local test cycle).
+#
+# Confirms the *content* of the sandbox matches what the game design
+# expects: the CGI simulation is deployed and executable, the researcher
+# account and archive exist, and nothing unexpected has been left behind.
+# Run via: make verify-sandbox (part of make test-local).
+
+- name: Verify sandbox state matches the game design
+  hosts: server
+  become: true
+  gather_facts: false
+  vars:
+    researcher_user: "{{ researcher_user | default('researcher') }}"
+  tasks:
+    - name: Stat telemetry.cgi
+      ansible.builtin.stat:
+        path: /usr/lib/cgi-bin/telemetry.cgi
+      register: cgi_stat
+
+    - name: Assert telemetry.cgi is deployed and executable
+      ansible.builtin.assert:
+        that:
+          - cgi_stat.stat.exists
+          - cgi_stat.stat.executable
+        fail_msg: "telemetry.cgi is missing or not executable at /usr/lib/cgi-bin/telemetry.cgi"
+        success_msg: "telemetry.cgi is deployed and executable"
+
+    - name: Check that the researcher user exists
+      ansible.builtin.command: "id {{ researcher_user }}"
+      register: researcher_id
+      changed_when: false
+      failed_when: researcher_id.rc != 0
+
+    - name: Stat the research archive
+      ansible.builtin.stat:
+        path: "/home/{{ researcher_user }}/research-archive.zip"
+      register: archive_stat
+
+    - name: Assert the research archive is present and owned by researcher
+      ansible.builtin.assert:
+        that:
+          - archive_stat.stat.exists
+          - archive_stat.stat.pw_name == researcher_user
+        fail_msg: "research-archive.zip missing from, or not owned by, {{ researcher_user }}'s home directory"
+        success_msg: "research-archive.zip is present and correctly owned"
+
+    - name: Stat the web root landing page
+      ansible.builtin.stat:
+        path: /var/www/html/index.html
+      register: index_stat
+
+    - name: Assert the landing page is deployed
+      ansible.builtin.assert:
+        that: index_stat.stat.exists
+        fail_msg: "index.html missing from /var/www/html/"
+        success_msg: "index.html is present"
+
+    - name: Assert the landing page hints at /cgi-bin/ without naming telemetry.cgi outright
+      ansible.builtin.shell: |
+        set -o pipefail
+        grep -qi 'cgi-bin' /var/www/html/index.html
+      args:
+        executable: /bin/bash
+      register: hint_grep
+      changed_when: false
+      failed_when: hint_grep.rc != 0

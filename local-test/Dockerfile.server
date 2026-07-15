@@ -1,0 +1,38 @@
+# local-test/Dockerfile.server
+#
+# Minimal stand-in for the "server" host's base image (e.g.
+# ubuntu-noble-x86_64 in topology.yml) used ONLY for local container
+# testing (see docs/local-testing.md). It is not part of the sandbox
+# definition and is never uploaded to the Cyber Range platform.
+#
+# In the real platform, this host starts as a plain cloud image with just
+# enough to be reachable over SSH by the platform's management network;
+# provisioning/playbook.yml (not this Dockerfile) installs and configures
+# the web server, the researcher account, and the CGI diagnostics
+# simulation. This Dockerfile intentionally mirrors that division of
+# responsibility: it only provides SSH access for Ansible to connect to,
+# nothing else.
+
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        openssh-server \
+        python3 \
+        sudo \
+        iproute2 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Local-test-only management credentials (NOT part of the game itself —
+# these are never exposed to a learner, they only let Ansible connect to
+# the container from the host running `make test-local`).
+RUN mkdir -p /run/sshd && \
+    echo 'root:rtb-local-test' | chpasswd && \
+    sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config && \
+    sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+
+EXPOSE 22 80
+
+CMD ["/usr/sbin/sshd", "-D"]

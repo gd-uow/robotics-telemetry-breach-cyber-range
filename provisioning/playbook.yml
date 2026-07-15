@@ -1,0 +1,25 @@
+---
+# The Robotics Telemetry Breach — sandbox provisioning
+#
+# Networking (interfaces, routing, NAT, user SSH access) is configured
+# automatically by the platform's ansible-stage-one before this playbook
+# runs (see docs/skills-reference/backend-ansible-stage-one.md). This
+# playbook only configures application-level content on top of that.
+#
+# Convention (matches reference/junior-hacker/provisioning/playbook.yml):
+# each host is configured by a role of the same name as the host, included
+# dynamically below, after a shared baseline role runs on every host.
+
+- name: Configure common baseline on all hosts
+  hosts: hosts
+  become: true
+  roles:
+    - hosts
+
+- name: Configure each host from its own role
+  hosts: hosts
+  become: true
+  tasks:
+    - name: Include the role matching this host's name
+      include_role:
+        name: "{{ inventory_hostname }}"

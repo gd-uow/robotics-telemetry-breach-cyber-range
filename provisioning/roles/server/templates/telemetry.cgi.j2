@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Controlled training simulation of a Shellshock-style CGI bug (CVE-2014-6271).
+
+Deployed by provisioning/roles/server — see docs/game-design.md and
+docs/sandbox-design.md for the full design rationale.
+
+This script NEVER executes attacker-supplied input. It only inspects the
+raw "User-Agent" header (which any CGI script legitimately receives as
+the HTTP_USER_AGENT environment variable) as a plain string, and checks
+whether it starts with the historically accurate Shellshock trigger
+shape: a fake, empty function definition such as "() { :; };". If (and
+only if) that shape is detected, the script returns one fixed,
+whitelisted "leak" response. Otherwise it returns normal, boring
+diagnostic output. No shell is ever invoked to interpret the header
+value, and no part of the header is ever executed, evaluated, or echoed
+back — this is what makes the simulation controlled rather than a real
+vulnerable Bash CGI script.
+"""
+import os
+import re
+
+TRIGGER_PATTERN = re.compile(r"^\(\)\s*\{")
+
+RESEARCHER_USER = "{{ researcher_user }}"
+RESEARCHER_PASSWORD = "{{ researcher_password }}"
+TRIGGER_MARKER = "{{ cgi_trigger_marker }}"
+
+
+def main():
+    user_agent = os.environ.get("HTTP_USER_AGENT", "")
+
+    print("Content-Type: text/plain")
+    print()
+
+    if TRIGGER_PATTERN.match(user_agent):
+        # Fixed, whitelisted response. Nothing from `user_agent` beyond
+        # this prefix check is ever used, executed, or echoed.
+        print("[ALERT] legacy-compat shell trigger pattern detected")
+        print(f"marker: {TRIGGER_MARKER}")
+        print(f"leaked_credentials: {RESEARCHER_USER}:{RESEARCHER_PASSWORD}")
+    else:
+        print("telemetry-diagnostics v1.2")
+        print("status: ok")
+        print("service: legacy backup telemetry relay")
+
+
+if __name__ == "__main__":
+    main()
