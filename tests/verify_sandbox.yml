@@ -1,8 +1,8 @@
 ---
 # Sandbox state validation (see CLAUDE.md's Required local test cycle,
-# step 4). Confirms users, services, files, permissions, and CGI paths
-# match what the game design expects — package *presence* is checked
-# separately by tests/verify_packages.yml.
+# step 4). Confirms users, services, files, permissions, the CGI path,
+# and the live web content match what the game design expects — package
+# *presence* is checked separately by tests/verify_packages.yml.
 # Run via: make verify-sandbox (part of make test-local).
 
 - name: Verify sandbox state matches the game design
@@ -44,11 +44,18 @@
         success_msg: "ssh service is running"
 
     # --- Users --------------------------------------------------------
-    - name: Check that the researcher user exists
-      ansible.builtin.command: "id {{ researcher_user }}"
-      register: researcher_id
-      changed_when: false
-      failed_when: researcher_id.rc != 0
+    - name: Look up the researcher user via getent
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ researcher_user }}"
+      register: researcher_getent
+      ignore_errors: true
+
+    - name: Assert the researcher user exists
+      ansible.builtin.assert:
+        that: researcher_getent is succeeded
+        fail_msg: "{{ researcher_user }} user does not exist"
+        success_msg: "{{ researcher_user }} user exists"
 
     - name: Stat the researcher's home directory
       ansible.builtin.stat:
@@ -112,30 +119,60 @@
         fail_msg: "index.html missing from /var/www/html/"
         success_msg: "index.html is present"
 
+    - name: Read the landing page content
+      ansible.builtin.slurp:
+        path: /var/www/html/index.html
+      register: index_content
+
     - name: Assert the landing page hints at /cgi-bin/ without naming telemetry.cgi outright
-      ansible.builtin.shell: |
-        set -o pipefail
-        grep -qi 'cgi-bin' /var/www/html/index.html
-      args:
-        executable: /bin/bash
-      register: hint_grep
-      changed_when: false
-      failed_when: hint_grep.rc != 0
+      ansible.builtin.assert:
+        that: "'cgi-bin' in (index_content.content | b64decode | lower)"
+        fail_msg: "index.html does not hint at /cgi-bin/"
+        success_msg: "index.html hints at /cgi-bin/"
 
     - name: Stat robots.txt
       ansible.builtin.stat:
         path: /var/www/html/robots.txt
       register: robots_stat
 
-    - name: Assert robots.txt is deployed and hints at /cgi-bin/
-      ansible.builtin.shell: |
-        set -o pipefail
-        grep -qi 'cgi-bin' /var/www/html/robots.txt
-      args:
-        executable: /bin/bash
-      register: robots_grep
-      changed_when: false
-      failed_when: not robots_stat.stat.exists or robots_grep.rc != 0
+    - name: Assert robots.txt is deployed
+      ansible.builtin.assert:
+        that: robots_stat.stat.exists
+        fail_msg: "robots.txt missing from /var/www/html/"
+        success_msg: "robots.txt is present"
+
+    - name: Read robots.txt content
+      ansible.builtin.slurp:
+        path: /var/www/html/robots.txt
+      register: robots_content
+
+    # robots.txt intentionally only hints at the /cgi-bin/ directory (not
+    # telemetry.cgi by name) — the learner still has to enumerate the
+    # CGI directory to find the endpoint itself. See CLAUDE.md's learner
+    # path, steps 3-4.
+    - name: Assert robots.txt hints at /cgi-bin/
+      ansible.builtin.assert:
+        that: "'/cgi-bin/' in (robots_content.content | b64decode | lower)"
+        fail_msg: "robots.txt does not mention /cgi-bin/"
+        success_msg: "robots.txt hints at /cgi-bin/"
+
+    # --- Live web content -------------------------------------------------
+    # Hits the webserver over HTTP (as a learner's browser/curl would),
+    # rather than just reading the file off disk, so this also catches an
+    # Apache misconfiguration that stat-ing the file alone would miss.
+    - name: Request the homepage over HTTP
+      ansible.builtin.uri:
+        url: "http://127.0.0.1/"
+        return_content: true
+      register: homepage_response
+
+    - name: Assert the homepage returns the expected text
+      ansible.builtin.assert:
+        that:
+          - homepage_response.status == 200
+          - "'Telemetry Backup Server' in homepage_response.content"
+        fail_msg: "homepage did not return the expected 'Telemetry Backup Server' text"
+        success_msg: "homepage returns the expected text"
 
     # --- Telemetry secrets ------------------------------------------------
     - name: Stat the telemetry secrets directory

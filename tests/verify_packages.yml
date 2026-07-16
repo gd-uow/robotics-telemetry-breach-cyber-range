@@ -1,41 +1,42 @@
 ---
 # Package validation (see CLAUDE.md's Required local test cycle, step 3).
 #
-# Confirms the packages provisioning/playbook.yml is supposed to install
-# are actually present on the "server" host. Service state, users, files,
+# Confirms every package the learner-facing sandbox depends on — installed
+# either by provisioning/playbook.yml (apache2, python3, openssh-server,
+# zip, unzip, curl) or expected from the base image (sudo, part of the
+# platform's mgmt_user access — see docs/skills-reference/sandbox-topology.md)
+# — is actually present on the "server" host. Service state, users, files,
 # permissions, and CGI paths are checked separately by
 # tests/verify_sandbox.yml. Run via: make verify-packages (part of
 # make test-local).
+#
+# sshpass is intentionally NOT checked here: it is only needed by
+# tests/exploit_shellshock_chain.sh (the local automated exploit-path
+# test), which runs from the disposable "toolbox" container
+# (local-test/Dockerfile.toolbox), never on the "server" host itself and
+# never required by a real Cyber Range learner. See docs/local-testing.md.
 
 - name: Verify expected packages are installed on the server host
   hosts: server
   become: true
   gather_facts: false
+  vars:
+    expected_packages:
+      - apache2
+      - openssh-server
+      - python3
+      - zip
+      - unzip
+      - curl
+      - sudo
   tasks:
     - name: Gather installed package facts
       ansible.builtin.package_facts:
         manager: apt
 
-    - name: Assert Apache2 is installed
+    - name: Assert each expected package is installed
       ansible.builtin.assert:
-        that: "'apache2' in ansible_facts.packages"
-        fail_msg: "apache2 is not installed on the server host"
-        success_msg: "apache2 is installed"
-
-    - name: Assert OpenSSH server is installed
-      ansible.builtin.assert:
-        that: "'openssh-server' in ansible_facts.packages"
-        fail_msg: "openssh-server is not installed on the server host"
-        success_msg: "openssh-server is installed"
-
-    - name: Assert Python 3 is installed
-      ansible.builtin.assert:
-        that: "'python3' in ansible_facts.packages"
-        fail_msg: "python3 is not installed on the server host"
-        success_msg: "python3 is installed"
-
-    - name: Assert unzip is installed
-      ansible.builtin.assert:
-        that: "'unzip' in ansible_facts.packages"
-        fail_msg: "unzip is not installed on the server host (researcher would not be able to extract the archive)"
-        success_msg: "unzip is installed"
+        that: "item in ansible_facts.packages"
+        fail_msg: "{{ item }} is not installed on the server host"
+        success_msg: "{{ item }} is installed"
+      loop: "{{ expected_packages }}"
