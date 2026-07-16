@@ -1,0 +1,10 @@
+Reminder to self before this box gets decommissioned:
+
+- The old telemetry diagnostics endpoint is still up. I never got round to
+  pulling it, and I definitely never got round to rotating my password on
+  this account either. Do it before term starts, not after.
+- Whatever raw data survived the last backup run should be in
+  research-archive.zip in this directory. Still need to go through it
+  properly before wiping the account.
+- Note to future-me: stop leaving service credentials lying around in
+  /opt/telemetry. Yes, I know.

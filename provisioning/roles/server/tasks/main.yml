@@ -22,6 +22,10 @@
     name: openssh-server
     state: present
 
+# a2enmod/a2enconf are Debian/Ubuntu helper scripts (they toggle symlinks
+# under mods-enabled/conf-enabled) with no dedicated Ansible module — the
+# `command` module is the correct tool here, not a shortcut. `creates:`
+# keeps each task idempotent (it won't re-run once the symlink exists).
 - name: Enable Apache CGI module
   ansible.builtin.command: a2enmod cgi
   args:
@@ -41,6 +45,30 @@
     owner: root
     group: root
     mode: '0644'
+
+- name: Deploy robots.txt (a second, realistic enumeration hint)
+  ansible.builtin.copy:
+    src: robots.txt
+    dest: /var/www/html/robots.txt
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Create the telemetry secrets directory
+  ansible.builtin.file:
+    path: "{{ telemetry_dir }}"
+    state: directory
+    owner: root
+    group: www-data
+    mode: '0750'
+
+- name: Deploy the leaked researcher credentials file
+  ansible.builtin.template:
+    src: researcher-creds.j2
+    dest: "{{ researcher_creds_path }}"
+    owner: root
+    group: www-data
+    mode: '0640'
 
 - name: Deploy the telemetry.cgi diagnostics simulation
   ansible.builtin.template:
@@ -68,13 +96,60 @@
     shell: /bin/bash
     create_home: true
 
-- name: Deploy the research archive to the researcher's home directory
+- name: Deploy the researcher's notes
   ansible.builtin.copy:
-    src: research-archive.zip
-    dest: "/home/{{ researcher_user }}/research-archive.zip"
+    src: notes.txt
+    dest: "/home/{{ researcher_user }}/notes.txt"
+    owner: "{{ researcher_user }}"
+    group: "{{ researcher_user }}"
+    mode: '0644'
+
+- name: Install zip (used to build research-archive.zip during provisioning)
+  ansible.builtin.apt:
+    name: zip
+    state: present
+
+- name: Create a scratch directory to build the research archive from
+  ansible.builtin.file:
+    path: /tmp/rtb-archive-build
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Write flag.txt to be packed into the research archive
+  ansible.builtin.copy:
+    content: "{{ final_flag }}\n"
+    dest: /tmp/rtb-archive-build/flag.txt
+    owner: root
+    group: root
+    mode: '0600'
+
+# No ansible.builtin module creates a zip archive (ansible.builtin.unarchive
+# only extracts one). community.general.archive could, but pulling in a
+# Galaxy collection contradicts this repo's fully self-contained design (no
+# provisioning/requirements.yml dependencies — see docs/game-design.md §10).
+# So this uses the command module with `creates:` for idempotency, exactly
+# the "shell/command for creating ZIP files" case CLAUDE.md calls out for
+# explanation. Building it fresh from flag.txt (rather than shipping a
+# pre-built binary in git) keeps the archive's content always in sync with
+# the `final_flag` variable, even if it's overridden via -e.
+- name: Build the research archive from flag.txt
+  ansible.builtin.command:
+    cmd: "zip -j /home/{{ researcher_user }}/research-archive.zip /tmp/rtb-archive-build/flag.txt"
+    creates: "/home/{{ researcher_user }}/research-archive.zip"
+
+- name: Set ownership and permissions on the research archive
+  ansible.builtin.file:
+    path: "/home/{{ researcher_user }}/research-archive.zip"
     owner: "{{ researcher_user }}"
     group: "{{ researcher_user }}"
     mode: '0640'
+
+- name: Remove the archive-build scratch directory
+  ansible.builtin.file:
+    path: /tmp/rtb-archive-build
+    state: absent
 
 - name: Ensure SSH password authentication is enabled
   ansible.builtin.lineinfile:

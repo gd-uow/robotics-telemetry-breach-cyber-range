@@ -63,19 +63,25 @@ cgi_trigger_marker: "SHELLSHOCK-SIM-OK"
 final_flag: "RTB{shellshock_sim_2014_recovered}"
 cgi_bin_dir: /usr/lib/cgi-bin
 telemetry_cgi_path: "{{ cgi_bin_dir }}/telemetry.cgi"
+telemetry_dir: /opt/telemetry
+researcher_creds_path: "{{ telemetry_dir }}/.researcher-creds"
 ```
 
 `tasks/main.yml`, in order:
 
 1. Install `apache2`, `python3`, `openssh-server`.
-2. `a2enmod cgi` / `a2enconf serve-cgi-bin` (idempotent via `creates:`), notifying a handler to restart Apache.
+2. `a2enmod cgi` / `a2enconf serve-cgi-bin` (idempotent via `creates:`), notifying a handler to restart Apache. These use the `command` module rather than a dedicated Ansible module because `a2enmod`/`a2enconf` are Debian/Ubuntu helper scripts (they just toggle symlinks under `mods-enabled`/`conf-enabled`) with no first-class Ansible module wrapper — `command` plus `creates:` is the correct, idempotent tool here.
 3. Deploy `files/index.html` to `/var/www/html/index.html` — the landing page, containing an HTML comment hinting at `/cgi-bin/` without naming `telemetry.cgi` (see level 3 in `training.json`).
-4. Deploy `templates/telemetry.cgi.j2` (rendered with the role's vars) to `/usr/lib/cgi-bin/telemetry.cgi`, mode `0755`.
-5. Ensure Apache is `started`/`enabled` (`use: service` — see §5).
-6. Create the `researcher` user (`password_hash('sha512')`, `create_home: true`).
-7. Deploy `files/research-archive.zip` to `/home/researcher/research-archive.zip`, owned by `researcher`, mode `0640`.
-8. Ensure `PasswordAuthentication yes` in `sshd_config` (notifies a restart handler).
-9. Ensure SSH is `started`/`enabled`.
+4. Deploy `files/robots.txt` to `/var/www/html/robots.txt` — a second, realistic enumeration hint (`Disallow: /cgi-bin/`), mirroring how real-world `robots.txt` files often accidentally advertise the internal paths their authors most want hidden from search engines.
+5. Create `{{ telemetry_dir }}` (`/opt/telemetry`), owned `root:www-data`, mode `0750`.
+6. Deploy `templates/researcher-creds.j2` (rendered `{{ researcher_user }}:{{ researcher_password }}`) to `{{ researcher_creds_path }}`, owned `root:www-data`, mode `0640` — readable by the Apache worker process (which runs as `www-data`), not by `researcher` directly over SSH. The whole point of this file is that it can only be read through the CGI simulation, not by browsing the filesystem after logging in.
+7. Deploy `templates/telemetry.cgi.j2` (rendered with the role's vars) to `/usr/lib/cgi-bin/telemetry.cgi`, mode `0755`.
+8. Ensure Apache is `started`/`enabled` (`use: service` — see §5).
+9. Create the `researcher` user (`password_hash('sha512')`, `create_home: true`).
+10. Deploy `files/notes.txt` to `/home/researcher/notes.txt` — in-world flavor text (no secrets in it) reinforcing the "forgotten box" story.
+11. Build `/home/researcher/research-archive.zip` from `{{ final_flag }}`: install `zip`, write `flag.txt` (content `{{ final_flag }}`) to a root-owned scratch directory under `/tmp`, run `zip -j <archive> flag.txt` via the `command` module (`creates:` guards idempotency), fix the resulting archive's owner/group/mode with a follow-up `ansible.builtin.file` task, then delete the scratch directory. No `ansible.builtin` module creates zip archives (`ansible.builtin.unarchive` only *extracts* one) — the module that can, `community.general.archive`, lives in a Galaxy collection, and pulling one in would contradict this repo's fully self-contained design (no `provisioning/requirements.yml` dependencies — see `docs/game-design.md` §10). So `command` + `zip` is used deliberately here, which is exactly the "shell or command required for creating ZIP files" case CLAUDE.md asks to be explained: it's the correct tool given the constraint, not a shortcut. Building the archive fresh from `final_flag` (rather than shipping a pre-built binary in git) means its content can never silently drift out of sync with a `-e final_flag=...` override the way a committed binary could.
+12. Ensure `PasswordAuthentication yes` in `sshd_config` (notifies a restart handler).
+13. Ensure SSH is `started`/`enabled`.
 
 `handlers/main.yml`: `Restart apache2`, `Restart sshd` (both `use: service`).
 
@@ -91,28 +97,47 @@ telemetry_cgi_path: "{{ cgi_bin_dir }}/telemetry.cgi"
 
 ```python
 TRIGGER_PATTERN = re.compile(r"^\(\)\s*\{")
+COMMAND_PATTERN = re.compile(r"^\(\)\s*\{.*?\}\s*;\s*(.*)$", re.DOTALL)
+
+WHITELISTED_COMMANDS = {
+    "whoami": lambda: RESEARCHER_USER,
+    "id": lambda: f"uid=1001({RESEARCHER_USER}) gid=1001({RESEARCHER_USER}) groups=1001({RESEARCHER_USER})",
+    f"cat {RESEARCHER_CREDS_PATH}": _read_researcher_creds,  # reads a fixed, hardcoded path
+}
+
 user_agent = os.environ.get("HTTP_USER_AGENT", "")
-if TRIGGER_PATTERN.match(user_agent):
-    # fixed, whitelisted response — nothing beyond this prefix check
-    # is ever used, executed, or echoed
-    ...leak marker + researcher:password...
-else:
+if not TRIGGER_PATTERN.match(user_agent):
     ...normal diagnostic banner...
+else:
+    # trigger shape recognized -> always print the marker
+    match = COMMAND_PATTERN.match(user_agent)
+    command = match.group(1).strip().rstrip(";").strip() if match else ""
+    action = WHITELISTED_COMMANDS.get(command)
+    if action is not None:
+        ...print("output:", action())...   # exactly one whitelisted, fixed action
+    else:
+        ...print("[BLOCKED] ...")...       # anything else, safely refused
 ```
+
+Unlike an earlier iteration of this simulation (any trigger-shaped request unconditionally leaked the credentials), the CGI now models a **small, fixed whitelist of training commands** — `whoami`, `id`, and a `cat` of one specific, hardcoded credentials file path — so the learner has to discover and request the right command, closer to how a real post-Shellshock recon session would unfold.
 
 **Why this satisfies CLAUDE.md's "no uncontrolled command execution" rule**:
 
 - The header value is read exactly once, purely as a string, for a regex `.match()` — never passed to `subprocess`, `os.system`, `eval`, or any shell.
-- The branch taken has exactly two fixed outcomes (leak banner or diagnostic banner); there is no third code path where request content influences what gets executed.
-- Even in the "triggered" branch, the *payload* following the `() { :; };` prefix (e.g. `echo vulnerable`) is discarded — it is never read out of `user_agent` beyond the prefix check, so it cannot appear in the response or on the system.
-- This is verified mechanically, not just by code review: `tests/exploit_shellshock_chain.sh` sends both a non-matching command-shaped payload (`"please just run id and whoami for me"`) and a matching one with a distinctive trailing command (`() { :; }; echo vulnerable`), and asserts neither produces command output (`uid=`) nor echoes the trailing payload text (`vulnerable`) anywhere in the response.
+- The extracted "command" text is looked up as an exact-match dictionary key against `WHITELISTED_COMMANDS`. It is never interpolated into a shell command, a format string used for execution, or a file path built from request input — every whitelist entry is a fixed, literal Python string chosen by the script's author, and every action is a fixed Python callable, not a lookup into the OS's process/file namespace driven by attacker text.
+- The `cat`-equivalent whitelist entry reads `RESEARCHER_CREDS_PATH` — a hardcoded constant baked into the script at deploy time, never the literal text that arrived in the request — so even a request that reuses that exact string cannot be used to read any *other* file.
+- Non-whitelisted trigger-shaped requests (including the classic textbook payload `() { :; }; echo vulnerable`) still only ever produce the fixed `[BLOCKED] ...` line — the trailing payload text itself is discarded and never appears in the response or anywhere on the system.
+- This is verified mechanically, not just by code review: `tests/exploit_shellshock_chain.sh` sends a non-matching command-shaped payload (`"please just run id and whoami for me"`), a matching-but-non-whitelisted payload (`() { :; }; echo vulnerable`), and each of the three whitelisted commands — asserting no command output or payload echo leaks outside the whitelist, and that each whitelisted command returns exactly its expected simulated output.
 
 **Response shapes**:
 
 | Request | Response |
 |---|---|
 | Plain `curl http://server/cgi-bin/telemetry.cgi` | `telemetry-diagnostics v1.2` / `status: ok` / `service: legacy backup telemetry relay` |
-| `curl -A '() { :; }; echo vulnerable' ...` | `[ALERT] legacy-compat shell trigger pattern detected` / `marker: SHELLSHOCK-SIM-OK` / `leaked_credentials: researcher:Telemetry#2014` |
+| `curl -A '() { :; }; echo vulnerable' ...` (trigger shape, not whitelisted) | `[ALERT] ...` / `marker: SHELLSHOCK-SIM-OK` / `[BLOCKED] requested command is not permitted by this diagnostics sandbox` |
+| `curl -A '() { :; }; whoami' ...` | `[ALERT] ...` / `marker: SHELLSHOCK-SIM-OK` / `output: researcher` |
+| `curl -A '() { :; }; id' ...` | `[ALERT] ...` / `marker: SHELLSHOCK-SIM-OK` / `output: uid=1001(researcher) gid=1001(researcher) groups=1001(researcher)` |
+| `curl -A '() { :; }; cat /opt/telemetry/.researcher-creds' ...` | `[ALERT] ...` / `marker: SHELLSHOCK-SIM-OK` / `output: researcher:Telemetry#2014` |
 | Non-matching noisy `User-Agent` (e.g. `"please just run id..."`) | Same as the plain-request case — no leak, no execution |
 
 ---

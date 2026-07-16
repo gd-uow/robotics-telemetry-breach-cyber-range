@@ -6,24 +6,54 @@ docs/sandbox-design.md for the full design rationale.
 
 This script NEVER executes attacker-supplied input. It only inspects the
 raw "User-Agent" header (which any CGI script legitimately receives as
-the HTTP_USER_AGENT environment variable) as a plain string, and checks
-whether it starts with the historically accurate Shellshock trigger
-shape: a fake, empty function definition such as "() { :; };". If (and
-only if) that shape is detected, the script returns one fixed,
-whitelisted "leak" response. Otherwise it returns normal, boring
-diagnostic output. No shell is ever invoked to interpret the header
-value, and no part of the header is ever executed, evaluated, or echoed
-back — this is what makes the simulation controlled rather than a real
-vulnerable Bash CGI script.
+the HTTP_USER_AGENT environment variable) as a plain string:
+
+1. It checks whether it starts with the historically accurate Shellshock
+   trigger shape: a fake, empty function definition such as "() { :; };".
+   If it doesn't, the script returns normal, boring diagnostic output.
+2. If the shape IS detected, it extracts the text that follows the fake
+   function body (e.g. "whoami" out of "() { :; }; whoami") and compares
+   it, as a plain string, against a small fixed whitelist of training
+   commands. If it matches, the script performs exactly that one fixed,
+   whitelisted action and returns its output. If it doesn't match
+   anything in the whitelist, it returns a safe "blocked" message.
+
+No shell is ever invoked to interpret the header value, no part of the
+header is ever passed to subprocess/os.system/eval, and non-whitelisted
+text is never echoed back. This is what makes the simulation controlled
+rather than a real vulnerable Bash CGI script.
 """
 import os
 import re
 
 TRIGGER_PATTERN = re.compile(r"^\(\)\s*\{")
+COMMAND_PATTERN = re.compile(r"^\(\)\s*\{.*?\}\s*;\s*(.*)$", re.DOTALL)
 
 RESEARCHER_USER = "{{ researcher_user }}"
-RESEARCHER_PASSWORD = "{{ researcher_password }}"
 TRIGGER_MARKER = "{{ cgi_trigger_marker }}"
+RESEARCHER_CREDS_PATH = "{{ researcher_creds_path }}"
+
+
+def _read_researcher_creds():
+    # Fixed, hardcoded path -- never derived from request input. Reading
+    # it here (rather than templating the password directly into this
+    # script) keeps the "leak" in sync with the actual file the CGI
+    # process can see, instead of duplicating the secret in two places.
+    with open(RESEARCHER_CREDS_PATH, encoding="utf-8") as creds_file:
+        return creds_file.read().strip()
+
+
+# Every key here is a fixed, literal command string. A request's injected
+# text must match one of these keys EXACTLY to produce output -- there is
+# no execution, interpolation, or partial matching involved.
+WHITELISTED_COMMANDS = {
+    "whoami": lambda: RESEARCHER_USER,
+    "id": lambda: (
+        f"uid=1001({RESEARCHER_USER}) gid=1001({RESEARCHER_USER}) "
+        f"groups=1001({RESEARCHER_USER})"
+    ),
+    f"cat {RESEARCHER_CREDS_PATH}": _read_researcher_creds,
+}
 
 
 def main():
@@ -32,16 +62,23 @@ def main():
     print("Content-Type: text/plain")
     print()
 
-    if TRIGGER_PATTERN.match(user_agent):
-        # Fixed, whitelisted response. Nothing from `user_agent` beyond
-        # this prefix check is ever used, executed, or echoed.
-        print("[ALERT] legacy-compat shell trigger pattern detected")
-        print(f"marker: {TRIGGER_MARKER}")
-        print(f"leaked_credentials: {RESEARCHER_USER}:{RESEARCHER_PASSWORD}")
-    else:
+    if not TRIGGER_PATTERN.match(user_agent):
         print("telemetry-diagnostics v1.2")
         print("status: ok")
         print("service: legacy backup telemetry relay")
+        return
+
+    print("[ALERT] legacy-compat shell trigger pattern detected")
+    print(f"marker: {TRIGGER_MARKER}")
+
+    match = COMMAND_PATTERN.match(user_agent)
+    command = match.group(1).strip().rstrip(";").strip() if match else ""
+
+    action = WHITELISTED_COMMANDS.get(command)
+    if action is not None:
+        print(f"output: {action()}")
+    else:
+        print("[BLOCKED] requested command is not permitted by this diagnostics sandbox")
 
 
 if __name__ == "__main__":

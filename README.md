@@ -19,7 +19,7 @@ A university robotics lab keeps an old telemetry backup server around. It's stil
 | 2 | Scan the lab network | TRAINING_LEVEL | Discover the hidden server's IP |
 | 3 | Enumerate the web server | TRAINING_LEVEL | Find `/cgi-bin/telemetry.cgi` |
 | 4 | Trigger the diagnostics bug | TRAINING_LEVEL | Send the Shellshock-style trigger header |
-| 5 | Recover the credentials | TRAINING_LEVEL | Read the leaked SSH password from the response |
+| 5 | Recover the credentials | TRAINING_LEVEL | Send the one whitelisted command that leaks the SSH password |
 | 6 | Log in as researcher | TRAINING_LEVEL | SSH in with the recovered credentials |
 | 7 | Find and open the archive | TRAINING_LEVEL | Locate and extract `research-archive.zip` |
 | 8 | Submit the final flag | TRAINING_LEVEL | Read the flag from the extracted archive |
@@ -39,20 +39,22 @@ Single subnet `main-network` (`192.168.42.0/24`); `server` is hidden so learners
 
 ## Services on the server
 
-- **HTTP (80, Apache2)** — serves `index.html` (a maintenance-note hint pointing at `/cgi-bin/` without naming the script) and the `/cgi-bin/telemetry.cgi` diagnostics simulation.
+- **HTTP (80, Apache2)** — serves `index.html` (a maintenance-note hint pointing at `/cgi-bin/` without naming the script), `robots.txt` (a second, realistic hint disallowing `/cgi-bin/`), and the `/cgi-bin/telemetry.cgi` diagnostics simulation.
 - **`telemetry.cgi`** — controlled Shellshock-style (CVE-2014-6271) simulation. See "Shellshock simulation" below.
-- **SSH (22)** — password auth enabled for the `researcher` account, whose credentials are only obtainable by triggering the CGI simulation.
-- **`research-archive.zip`** — planted in `researcher`'s home directory, contains `flag.txt` with the final flag.
+- **`/opt/telemetry/.researcher-creds`** — the `researcher` account's leaked credentials, root/`www-data`-owned so it's only readable through the CGI simulation, not by browsing the filesystem after SSH login.
+- **SSH (22)** — password auth enabled for the `researcher` account, whose credentials are only obtainable by triggering the CGI simulation with the right whitelisted command.
+- **`/home/researcher/notes.txt`** — in-world flavor text left behind by the last maintainer; no secrets in it.
+- **`research-archive.zip`** — built fresh from the `final_flag` variable and planted in `researcher`'s home directory, contains `flag.txt` with the final flag.
 
 ## Shellshock simulation
 
 `telemetry.cgi` (deployed by `provisioning/roles/server`, from `templates/telemetry.cgi.j2`) is a small Python 3 script, **not** a real vulnerable Bash binary. It:
 
 1. Reads the raw `User-Agent` header as a plain string (the same way any CGI script legitimately receives it as `HTTP_USER_AGENT`).
-2. Checks whether it starts with the historically accurate Shellshock trigger shape: a fake, empty function definition, `() { :; };`.
-3. If it matches, returns one **fixed, whitelisted** response containing a marker and the leaked `researcher` credentials. If not, it returns normal diagnostic output.
+2. Checks whether it starts with the historically accurate Shellshock trigger shape: a fake, empty function definition, `() { :; };`. If not, it returns normal diagnostic output.
+3. If it matches, it extracts the text that follows and compares it, as a plain string, against a small fixed whitelist of training commands: `whoami`, `id`, and `cat` on one specific, hardcoded credentials file path (`/opt/telemetry/.researcher-creds`). A match returns that one fixed, whitelisted action's output. Anything else — including the classic textbook payload `() { :; }; echo vulnerable` — gets a safe `[BLOCKED]` message.
 
-It never passes the header to a shell, never executes or evaluates anything from it, and never echoes attacker-supplied payload text back — only the fixed marker/credential lines. `tests/exploit_shellshock_chain.sh` explicitly asserts this controlled property (see `docs/sandbox-design.md`).
+It never passes the header to a shell, never executes or evaluates anything from it, and never echoes attacker-supplied payload text back — only the fixed marker and whitelisted output/blocked lines. `tests/exploit_shellshock_chain.sh` explicitly asserts this controlled property, including that non-whitelisted commands are blocked and each whitelisted command returns exactly its expected output (see `docs/sandbox-design.md`).
 
 ## Placeholder answers
 

@@ -65,7 +65,8 @@ Beyond "does the intended chain work", `tests/exploit_shellshock_chain.sh` speci
 
 - An **ordinary** request to `/cgi-bin/telemetry.cgi` must not leak the researcher credentials.
 - A request whose `User-Agent` looks like a command but does **not** match the Shellshock trigger shape (e.g. `"please just run id and whoami for me"`) must produce no command output.
-- A request that **does** match the trigger shape (`() { :; }; echo vulnerable`) must return the fixed leak marker/credentials, but must **not** echo back or otherwise execute the trailing payload (`echo vulnerable`) — proving the script only recognized the shape, and never ran anything.
+- A request that **does** match the trigger shape but whose command is **not** in the small training whitelist (e.g. `() { :; }; echo vulnerable`) must return the fixed `marker:` line but a safe `[BLOCKED]` message — never the trailing payload text (`echo vulnerable`) itself.
+- Each of the three **whitelisted** commands (`whoami`, `id`, `cat /opt/telemetry/.researcher-creds`) must return exactly its expected simulated output — proving the script only ever runs one of a small set of fixed, author-chosen actions, never attacker-supplied text.
 
 If any of these controlled-behaviour checks fail, the script fails loudly — this is the line between "a training simulation" and "an actual vulnerability", and it's treated as a hard requirement, not a nice-to-have.
 

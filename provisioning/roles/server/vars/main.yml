@@ -10,3 +10,6 @@ final_flag: "RTB{shellshock_sim_2014_recovered}"
 
 cgi_bin_dir: /usr/lib/cgi-bin
 telemetry_cgi_path: "{{ cgi_bin_dir }}/telemetry.cgi"
+
+telemetry_dir: /opt/telemetry
+researcher_creds_path: "{{ telemetry_dir }}/.researcher-creds"

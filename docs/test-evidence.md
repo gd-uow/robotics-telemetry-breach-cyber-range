@@ -5,7 +5,7 @@ Regenerate by running `make test-local` (or `make evidence` to re-render the las
 See docs/sandbox-design.md for narrative design notes and known local-testing adaptations.
 
 ```
-=== test-local run: 2026-07-15T21:31:12Z ===
+=== test-local run: 2026-07-15T21:44:45Z ===
 == Ansible syntax check ==
 ansible-playbook provisioning/playbook.yml -i provisioning/inventory.local.ini --syntax-check
 
@@ -40,10 +40,11 @@ docker compose -f local-test/docker-compose.yml up -d --build server
 
 #8 exporting to image
 #8 exporting layers done
+#8 exporting manifest sha256:0f2786c14186464ec2c7f18182528825eff6bac3598ad4deda0e8bd322638412
 #8 exporting manifest sha256:0f2786c14186464ec2c7f18182528825eff6bac3598ad4deda0e8bd322638412 done
 #8 exporting config sha256:b08c9f30a01e3387554e13504f7c26053a19bc7fcf27af57a665caba80ed3569 done
-#8 exporting attestation manifest sha256:4e803cbbdc92ed1f7edbd7fd696d1fd1cada312f1ae6085561ba5ccd06583ce3 0.0s done
-#8 exporting manifest list sha256:ae39c07b73a0194c4ea51ff1f111c532a80a89745465ddf48e2b35fc7f492d03 0.0s done
+#8 exporting attestation manifest sha256:845f7c98b837d3e4281f26792eefd8c3a863cb1f14db4f010d244599a89b7e0e 0.0s done
+#8 exporting manifest list sha256:58c2a0d037f5bf9f622e06a498400af1551696a0368afcf1c3d225f797454283 0.0s done
 #8 naming to docker.io/library/local-test-server:latest done
 #8 unpacking to docker.io/library/local-test-server:latest done
 #8 DONE 0.1s
@@ -51,10 +52,8 @@ docker compose -f local-test/docker-compose.yml up -d --build server
 #9 resolving provenance for metadata file
 #9 DONE 0.0s
  Image local-test-server Built 
- Network rtb-local-net Creating 
- Network rtb-local-net Created 
- Container rtb-local-server Creating 
- Container rtb-local-server Created 
+ Container rtb-local-server Recreate 
+ Container rtb-local-server Recreated 
  Container rtb-local-server Starting 
  Container rtb-local-server Started 
 == Waiting for local server SSH on localhost:2223 ==
@@ -229,8 +228,8 @@ server                     : ok=14   changed=0    unreachable=0    failed=0    s
 == Exploit-path verification ==
 docker compose -f local-test/docker-compose.yml run --rm toolbox bash tests/exploit_shellshock_chain.sh
  Container rtb-local-server Running 
- Container local-test-toolbox-run-abd08d07174c Creating 
- Container local-test-toolbox-run-abd08d07174c Created 
+ Container local-test-toolbox-run-0c3364530b82 Creating 
+ Container local-test-toolbox-run-0c3364530b82 Created 
 == Steps 1-2: scan target, discover HTTP/SSH ==
   [PASS] HTTP port open
   [PASS] SSH port open
